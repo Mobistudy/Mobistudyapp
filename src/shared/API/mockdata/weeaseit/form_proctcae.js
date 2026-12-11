@@ -10,12 +10,116 @@ export default {
     it: 'Quando un individuo è in terapia per un tumore, talvolta può sviluppare diversi sintomi ed effetti collaterali. Per ciascuna domanda, selezionare la risposta (una sola) che meglio corrisponde all’esperienza vissuta negli ultimi sette giorni.',
     en: 'As individuals go through treatment for their cancer they sometimes experience different symptoms and side effects. For each question, please select the one response that best describes your experiences over the past 7 days.'
   },
-  summaryFunction: `return {
-    symptomsNumber: answers?.reduce( (acc, ans) => {
-      // count how many symptom choices were selected overall
-      return acc + (Array.isArray(ans.answer) ? ans.answer.length : (ans.answer ? 1 : 0))
-    }, 0 )
-  };`,
+  summaryFunction: `
+    // PRO-CTCAE composite grades (0-3), computed as in Basch et al. (Clin Trials 2020, tables S2, A, B, C)
+    // and in the R package ProAE (toxScores, composites and zero-imputation).
+    // Layout of each graded item, in the order of its nested questions:
+    // f = frequency, s = severity, i = interference (or amount).
+    // Yes/no (presence) items are not graded.
+    const ITEMS = {
+      1: 's', 2: 's', 3: 'si', 4: 's', 6: 's', 7: 's', 8: 'si', 9: 'fs', 10: 'fs', 11: 'fs',
+      13: 'fs', 14: 'fs', 15: 's', 16: 'f', 17: 'fsi', 18: 'fi', 19: 'si', 20: 'si', 21: 's', 22: 'fsi',
+      23: 'fs', 25: 's', 26: 's', 27: 'i', 28: 's', 30: 's', 36: 's', 39: 'si', 40: 'si', 41: 'si',
+      44: 'si', 45: 's', 46: 'si', 47: 'si', 48: 'fsi', 49: 'fsi', 50: 'fsi', 51: 'fsi', 52: 'si', 53: 'si',
+      54: 'fsi', 55: 'fsi', 56: 'fsi', 59: 'i', 60: 's', 61: 's', 62: 'fi', 63: 'fi', 65: 'fi', 66: 's',
+      67: 'f', 68: 's', 71: 's', 72: 's', 74: 'fs', 75: 'fs', 77: 'fs', 78: 'fs', 80: 's'
+    }
+    // composite grade tables, indexed by the attribute scores (0-4) in the order of the layout
+    const TABLES = {
+      f: [0, 1, 1, 2, 3],
+      s: [0, 1, 2, 3, 3],
+      i: [0, 1, 1, 2, 2],
+      fs: [
+        [0, 0, 0, 0, 0],
+        [1, 1, 1, 2, 2],
+        [1, 1, 2, 2, 2],
+        [1, 1, 2, 3, 3],
+        [1, 1, 2, 3, 3]
+      ],
+      fi: [
+        [0, 0, 0, 0, 0],
+        [1, 1, 1, 2, 2],
+        [1, 1, 1, 2, 2],
+        [1, 1, 2, 3, 3],
+        [1, 1, 2, 3, 3]
+      ],
+      si: [
+        [0, 0, 0, 0, 0],
+        [1, 1, 1, 2, 2],
+        [1, 1, 2, 2, 3],
+        [1, 2, 2, 3, 3],
+        [2, 2, 2, 3, 3]
+      ],
+      fsi: [
+        [
+          [0, 0, 0, 0, 0],
+          [0, 0, 0, 0, 0],
+          [0, 0, 0, 0, 0],
+          [0, 0, 0, 0, 0],
+          [0, 0, 0, 0, 0]
+        ],
+        [
+          [0, 1, 1, 2, 2],
+          [1, 1, 1, 2, 2],
+          [1, 2, 2, 2, 3],
+          [2, 2, 2, 3, 3],
+          [2, 2, 3, 3, 3]
+        ],
+        [
+          [0, 1, 1, 2, 2],
+          [1, 1, 1, 2, 2],
+          [2, 2, 2, 3, 3],
+          [2, 2, 2, 3, 3],
+          [2, 2, 3, 3, 3]
+        ],
+        [
+          [1, 1, 1, 2, 2],
+          [1, 1, 1, 2, 2],
+          [2, 2, 2, 3, 3],
+          [2, 2, 3, 3, 3],
+          [2, 2, 3, 3, 3]
+        ],
+        [
+          [1, 1, 1, 2, 2],
+          [1, 1, 2, 2, 3],
+          [2, 2, 2, 3, 3],
+          [2, 2, 3, 3, 3],
+          [2, 2, 3, 3, 3]
+        ]
+      ]
+    }
+    const summary = {
+      symptomsNumber: answers?.reduce((acc, ans) => {
+        // count how many symptom choices were selected overall
+        return acc + (Array.isArray(ans.answer) ? ans.answer.length : (ans.answer ? 1 : 0))
+      }, 0)
+    }
+    const q1 = answers?.find(ans => ans.questionId === 'Q1')
+    const chosen = Array.isArray(q1?.answer) ? q1.answer : []
+    for (const choice of chosen) {
+      const item = /^Q1A(\\d+)$/.exec(choice?.answerId || '')?.[1]
+      const layout = ITEMS[item]
+      if (!layout) continue
+      // scores (0-4) of the nested questions, null if missing
+      const scores = new Array(layout.length).fill(null)
+      for (const nested of (choice.nestedAnswers || [])) {
+        const m = /^Q1A(\\d+)Q(\\d+)A(\\d+)$/.exec(nested?.answerId || '')
+        if (!m || m[1] !== item) continue
+        const score = Number(m[3]) - 1
+        // options after the 5th (not applicable, not sexually active, prefer not to answer) count as missing
+        if (score <= 4) scores[Number(m[2]) - 1] = score
+      }
+      let grade
+      // if the first attribute (frequency, or severity when there is no frequency) is 0, the grade is 0
+      // (this also covers the zero-imputation of the other attributes)
+      if (scores[0] === 0) grade = 0
+      // otherwise all attributes are needed
+      else if (scores.some(s => s === null)) continue
+      else grade = scores.reduce((t, s) => t[s], TABLES[layout])
+      summary['PROCTCAE_' + item + '_COMP'] = grade
+    }
+    return summary
+  `,
   summaryFunctionDescription: {
     symptomsNumber: {
       name: {
@@ -26,6 +130,655 @@ export default {
       description: {
         en: 'Number of symptoms selected',
         it: 'Numero di sintomi selezionati'
+      }
+    },
+    PROCTCAE_1_COMP: {
+      name: {
+        en: 'Dry mouth',
+        it: 'Sensazione di bocca secca'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of dry mouth',
+        it: 'Grado composito (0-3) di sensazione di bocca secca'
+      }
+    },
+    PROCTCAE_2_COMP: {
+      name: {
+        en: 'Difficulty swallowing',
+        it: 'Difficoltà a deglutire'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of difficulty swallowing',
+        it: 'Grado composito (0-3) di difficoltà a deglutire'
+      }
+    },
+    PROCTCAE_3_COMP: {
+      name: {
+        en: 'Mouth/throat sores',
+        it: 'Piaghe in bocca o in gola'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of mouth/throat sores',
+        it: 'Grado composito (0-3) di piaghe in bocca o in gola'
+      }
+    },
+    PROCTCAE_4_COMP: {
+      name: {
+        en: 'Cracking at the corners of the mouth (cheilosis/cheilitis)',
+        it: 'Screpolature agli angoli della bocca'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of cracking at the corners of the mouth (cheilosis/cheilitis)',
+        it: 'Grado composito (0-3) di screpolature agli angoli della bocca'
+      }
+    },
+    PROCTCAE_6_COMP: {
+      name: {
+        en: 'Hoarseness',
+        it: 'Voce rauca'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of hoarseness',
+        it: 'Grado composito (0-3) di voce rauca'
+      }
+    },
+    PROCTCAE_7_COMP: {
+      name: {
+        en: 'Taste changes',
+        it: 'Difficoltà a sentire il sapore di cibi o bevande'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of taste changes',
+        it: 'Grado composito (0-3) di difficoltà a sentire il sapore di cibi o bevande'
+      }
+    },
+    PROCTCAE_8_COMP: {
+      name: {
+        en: 'Decreased appetite',
+        it: 'Calo dell’appetito'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of decreased appetite',
+        it: 'Grado composito (0-3) di calo dell’appetito'
+      }
+    },
+    PROCTCAE_9_COMP: {
+      name: {
+        en: 'Nausea',
+        it: 'Nausea (senso di malessere allo stomaco)'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of nausea',
+        it: 'Grado composito (0-3) di nausea (senso di malessere allo stomaco)'
+      }
+    },
+    PROCTCAE_10_COMP: {
+      name: {
+        en: 'Vomiting',
+        it: 'Vomito'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of vomiting',
+        it: 'Grado composito (0-3) di vomito'
+      }
+    },
+    PROCTCAE_11_COMP: {
+      name: {
+        en: 'Heartburn',
+        it: 'Bruciore di stomaco'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of heartburn',
+        it: 'Grado composito (0-3) di bruciore di stomaco'
+      }
+    },
+    PROCTCAE_13_COMP: {
+      name: {
+        en: 'Bloating',
+        it: 'Gonfiore della pancia'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of bloating',
+        it: 'Grado composito (0-3) di gonfiore della pancia'
+      }
+    },
+    PROCTCAE_14_COMP: {
+      name: {
+        en: 'Hiccups',
+        it: 'Singhiozzo'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of hiccups',
+        it: 'Grado composito (0-3) di singhiozzo'
+      }
+    },
+    PROCTCAE_15_COMP: {
+      name: {
+        en: 'Constipation',
+        it: 'Stitichezza'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of constipation',
+        it: 'Grado composito (0-3) di stitichezza'
+      }
+    },
+    PROCTCAE_16_COMP: {
+      name: {
+        en: 'Diarrhea',
+        it: 'Feci molli o acquose (diarrea)'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of diarrhea',
+        it: 'Grado composito (0-3) di feci molli o acquose (diarrea)'
+      }
+    },
+    PROCTCAE_17_COMP: {
+      name: {
+        en: 'Abdominal pain',
+        it: 'Mal di pancia'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of abdominal pain',
+        it: 'Grado composito (0-3) di mal di pancia'
+      }
+    },
+    PROCTCAE_18_COMP: {
+      name: {
+        en: 'Fecal incontinence',
+        it: 'Perdite di feci'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of fecal incontinence',
+        it: 'Grado composito (0-3) di perdite di feci'
+      }
+    },
+    PROCTCAE_19_COMP: {
+      name: {
+        en: 'Shortness of breath',
+        it: 'Mancanza di fiato'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of shortness of breath',
+        it: 'Grado composito (0-3) di mancanza di fiato'
+      }
+    },
+    PROCTCAE_20_COMP: {
+      name: {
+        en: 'Cough',
+        it: 'Tosse'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of cough',
+        it: 'Grado composito (0-3) di tosse'
+      }
+    },
+    PROCTCAE_21_COMP: {
+      name: {
+        en: 'Wheezing',
+        it: 'Respiro sibilante'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of wheezing',
+        it: 'Grado composito (0-3) di respiro sibilante'
+      }
+    },
+    PROCTCAE_22_COMP: {
+      name: {
+        en: 'Swelling',
+        it: 'Gonfiore alle braccia o alle gambe'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of swelling',
+        it: 'Grado composito (0-3) di gonfiore alle braccia o alle gambe'
+      }
+    },
+    PROCTCAE_23_COMP: {
+      name: {
+        en: 'Heart palpitations',
+        it: 'Palpitazioni'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of heart palpitations',
+        it: 'Grado composito (0-3) di palpitazioni'
+      }
+    },
+    PROCTCAE_25_COMP: {
+      name: {
+        en: 'Skin dryness',
+        it: 'Secchezza della pelle'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of skin dryness',
+        it: 'Grado composito (0-3) di secchezza della pelle'
+      }
+    },
+    PROCTCAE_26_COMP: {
+      name: {
+        en: 'Acne',
+        it: 'Brufoli (acne) sul volto o sul torace'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of acne',
+        it: 'Grado composito (0-3) di brufoli (acne) sul volto o sul torace'
+      }
+    },
+    PROCTCAE_27_COMP: {
+      name: {
+        en: 'Hair loss',
+        it: 'Perdita dei capelli'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of hair loss',
+        it: 'Grado composito (0-3) di perdita dei capelli'
+      }
+    },
+    PROCTCAE_28_COMP: {
+      name: {
+        en: 'Itching',
+        it: 'Prurito'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of itching',
+        it: 'Grado composito (0-3) di prurito'
+      }
+    },
+    PROCTCAE_30_COMP: {
+      name: {
+        en: 'Hand-foot syndrome',
+        it: 'Sindrome mano-piede (irritazione delle mani o dei piedi che può causare screpolature, spellature, rossore o dolore)'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of hand-foot syndrome',
+        it: 'Grado composito (0-3) di sindrome mano-piede (irritazione delle mani o dei piedi che può causare screpolature, spellature, rossore o dolore)'
+      }
+    },
+    PROCTCAE_36_COMP: {
+      name: {
+        en: 'Radiation skin reaction',
+        it: 'Bruciature della pelle in conseguenza della radioterapia'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of radiation skin reaction',
+        it: 'Grado composito (0-3) di bruciature della pelle in conseguenza della radioterapia'
+      }
+    },
+    PROCTCAE_39_COMP: {
+      name: {
+        en: 'Numbness & tingling',
+        it: 'Intorpidimento o formicolio alle mani o ai piedi'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of numbness & tingling',
+        it: 'Grado composito (0-3) di intorpidimento o formicolio alle mani o ai piedi'
+      }
+    },
+    PROCTCAE_40_COMP: {
+      name: {
+        en: 'Dizziness',
+        it: 'Giramenti di testa'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of dizziness',
+        it: 'Grado composito (0-3) di giramenti di testa'
+      }
+    },
+    PROCTCAE_41_COMP: {
+      name: {
+        en: 'Blurred vision',
+        it: 'Appannamento della vista'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of blurred vision',
+        it: 'Grado composito (0-3) di appannamento della vista'
+      }
+    },
+    PROCTCAE_44_COMP: {
+      name: {
+        en: 'Watery eyes',
+        it: 'Eccessiva lacrimazione'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of watery eyes',
+        it: 'Grado composito (0-3) di eccessiva lacrimazione'
+      }
+    },
+    PROCTCAE_45_COMP: {
+      name: {
+        en: 'Ringing in ears',
+        it: 'Ronzio nelle orecchie'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of ringing in ears',
+        it: 'Grado composito (0-3) di ronzio nelle orecchie'
+      }
+    },
+    PROCTCAE_46_COMP: {
+      name: {
+        en: 'Concentration',
+        it: 'Problemi di concentrazione'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of concentration',
+        it: 'Grado composito (0-3) di problemi di concentrazione'
+      }
+    },
+    PROCTCAE_47_COMP: {
+      name: {
+        en: 'Memory',
+        it: 'Problemi di memoria'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of memory',
+        it: 'Grado composito (0-3) di problemi di memoria'
+      }
+    },
+    PROCTCAE_48_COMP: {
+      name: {
+        en: 'General pain',
+        it: 'Dolore fisico'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of general pain',
+        it: 'Grado composito (0-3) di dolore fisico'
+      }
+    },
+    PROCTCAE_49_COMP: {
+      name: {
+        en: 'Headache',
+        it: 'Mal di testa'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of headache',
+        it: 'Grado composito (0-3) di mal di testa'
+      }
+    },
+    PROCTCAE_50_COMP: {
+      name: {
+        en: 'Muscle pain',
+        it: 'Dolore ai muscoli'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of muscle pain',
+        it: 'Grado composito (0-3) di dolore ai muscoli'
+      }
+    },
+    PROCTCAE_51_COMP: {
+      name: {
+        en: 'Joint pain',
+        it: 'Dolore alle articolazioni (es. gomiti, ginocchia, spalle)'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of joint pain',
+        it: 'Grado composito (0-3) di dolore alle articolazioni (es. gomiti, ginocchia, spalle)'
+      }
+    },
+    PROCTCAE_52_COMP: {
+      name: {
+        en: 'Insomnia',
+        it: 'Insonnia (difficoltà di addormentarsi o a mantenere il sonno, o tendenza a svegliarsi presto)'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of insomnia',
+        it: 'Grado composito (0-3) di insonnia (difficoltà di addormentarsi o a mantenere il sonno, o tendenza a svegliarsi presto)'
+      }
+    },
+    PROCTCAE_53_COMP: {
+      name: {
+        en: 'Fatigue',
+        it: 'Senso di fatica, stanchezza o mancanza di energia'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of fatigue',
+        it: 'Grado composito (0-3) di senso di fatica, stanchezza o mancanza di energia'
+      }
+    },
+    PROCTCAE_54_COMP: {
+      name: {
+        en: 'Anxious',
+        it: 'Ansia'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of anxious',
+        it: 'Grado composito (0-3) di ansia'
+      }
+    },
+    PROCTCAE_55_COMP: {
+      name: {
+        en: 'Discouraged',
+        it: 'Stato d\'animo'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of discouraged',
+        it: 'Grado composito (0-3) di stato d\'animo'
+      }
+    },
+    PROCTCAE_56_COMP: {
+      name: {
+        en: 'Sad',
+        it: 'Tristezza'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of sad',
+        it: 'Grado composito (0-3) di tristezza'
+      }
+    },
+    PROCTCAE_59_COMP: {
+      name: {
+        en: 'Vaginal discharge',
+        it: 'Insolite perdite vaginali'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of vaginal discharge',
+        it: 'Grado composito (0-3) di insolite perdite vaginali'
+      }
+    },
+    PROCTCAE_60_COMP: {
+      name: {
+        en: 'Vaginal dryness',
+        it: 'Secchezza vaginale'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of vaginal dryness',
+        it: 'Grado composito (0-3) di secchezza vaginale'
+      }
+    },
+    PROCTCAE_61_COMP: {
+      name: {
+        en: 'Painful urination',
+        it: 'Dolore o bruciore nell\'urinare'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of painful urination',
+        it: 'Grado composito (0-3) di dolore o bruciore nell\'urinare'
+      }
+    },
+    PROCTCAE_62_COMP: {
+      name: {
+        en: 'Urinary urgency',
+        it: 'Bisogno urgente di urinare'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of urinary urgency',
+        it: 'Grado composito (0-3) di bisogno urgente di urinare'
+      }
+    },
+    PROCTCAE_63_COMP: {
+      name: {
+        en: 'Urinary frequency',
+        it: 'Bisogno frequente di urinare'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of urinary frequency',
+        it: 'Grado composito (0-3) di bisogno frequente di urinare'
+      }
+    },
+    PROCTCAE_65_COMP: {
+      name: {
+        en: 'Urinary incontinence',
+        it: 'Perdite di urina'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of urinary incontinence',
+        it: 'Grado composito (0-3) di perdite di urina'
+      }
+    },
+    PROCTCAE_66_COMP: {
+      name: {
+        en: 'Achieve and mantein erection',
+        it: 'Difficoltà a raggiungere o mantenere l\'erezione'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of achieve and mantein erection',
+        it: 'Grado composito (0-3) di difficoltà a raggiungere o mantenere l\'erezione'
+      }
+    },
+    PROCTCAE_67_COMP: {
+      name: {
+        en: 'Ejaculation',
+        it: 'Problemi di eiaculazione'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of ejaculation',
+        it: 'Grado composito (0-3) di problemi di eiaculazione'
+      }
+    },
+    PROCTCAE_68_COMP: {
+      name: {
+        en: 'Decreased libido',
+        it: 'Calo del desiderio sessuale'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of decreased libido',
+        it: 'Grado composito (0-3) di calo del desiderio sessuale'
+      }
+    },
+    PROCTCAE_71_COMP: {
+      name: {
+        en: 'Pain with sexual intercourse',
+        it: 'Dolore durante il rapporto vaginale'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of pain with sexual intercourse',
+        it: 'Grado composito (0-3) di dolore durante il rapporto vaginale'
+      }
+    },
+    PROCTCAE_72_COMP: {
+      name: {
+        en: 'Breast swelling and tenderness',
+        it: 'Aumento di volume o tensione delle mammelle'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of breast swelling and tenderness',
+        it: 'Grado composito (0-3) di aumento di volume o tensione delle mammelle'
+      }
+    },
+    PROCTCAE_74_COMP: {
+      name: {
+        en: 'Chills',
+        it: 'Tremori o brividi'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of chills',
+        it: 'Grado composito (0-3) di tremori o brividi'
+      }
+    },
+    PROCTCAE_75_COMP: {
+      name: {
+        en: 'Increased sweating',
+        it: 'Insolita o eccessiva sudorazione'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of increased sweating',
+        it: 'Grado composito (0-3) di insolita o eccessiva sudorazione'
+      }
+    },
+    PROCTCAE_77_COMP: {
+      name: {
+        en: 'Hot flashes',
+        it: 'Vampate di calore'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of hot flashes',
+        it: 'Grado composito (0-3) di vampate di calore'
+      }
+    },
+    PROCTCAE_78_COMP: {
+      name: {
+        en: 'Nosebleed',
+        it: 'Sangue dal naso'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of nosebleed',
+        it: 'Grado composito (0-3) di sangue dal naso'
+      }
+    },
+    PROCTCAE_80_COMP: {
+      name: {
+        en: 'Body odor',
+        it: 'Odore corporeo'
+      },
+      type: 'number',
+      description: {
+        en: 'Composite grade (0-3) of body odor',
+        it: 'Grado composito (0-3) di odore corporeo'
       }
     }
   },
