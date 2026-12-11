@@ -8,7 +8,7 @@ export default {
     return [
       {
         id: 'malmo',
-        url: process.env.API_ENDPOINT === 'OFFICIAL' ? 'https://app.mobistudy.org/api' : process.env.API_ENDPOINT,
+        url: process.env.API_ENDPOINT === 'OFFICIAL' ? 'https://mobistudy.mau.se/api' : process.env.API_ENDPOINT,
         names: {
           en: 'Malmo University',
           sv: 'Malmö Universitet',
