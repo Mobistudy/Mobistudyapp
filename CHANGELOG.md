@@ -102,3 +102,7 @@
 0.4.10
 - added UCBM server
 - bugfixes and updated dependencies
+
+0.4.11
+- privacy policies depending on server
+- fixed text in Italian
